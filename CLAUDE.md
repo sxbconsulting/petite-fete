@@ -106,7 +106,10 @@ Publication `supabase_realtime` contient `once_photos`. (Dans le dashboard : Dat
 
 ## 6. Anti-pause (GitHub Actions)
 
-Le plan gratuit met le projet en pause après 7 jours sans requête. Le workflow `.github/workflows/keep-alive.yml` pinge l'API REST **lundi, mercredi, vendredi à 6h UTC**.
+Le plan gratuit met le projet en pause après une période sans activité. Le workflow `.github/workflows/keep-alive.yml` pinge l'API REST **tous les jours à 6h UTC**.
+
+- **Nov. 2026 :** avec 3 pings/semaine, le projet a quand même été mis en pause le 5/11 (ping OK le 4/11), et personne ne l'a vu pendant 3 semaines. La règle exacte de Supabase n'est pas connue : un ping ne garantit pas l'absence de pause.
+- **Alerte :** si le ping échoue, le workflow ouvre l'issue « ⚠️ Supabase injoignable — l'app ne synchronise plus » (e-mail GitHub) et la referme au premier ping réussi.
 
 - Secrets requis : `SUPABASE_URL`, `SUPABASE_ANON_KEY` (Settings → Secrets and variables → Actions)
 - Le script nettoie les espaces/retours à la ligne des secrets et vérifie le DNS avant d'appeler

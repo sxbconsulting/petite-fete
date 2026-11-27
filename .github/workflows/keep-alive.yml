@@ -1,12 +1,21 @@
 name: Keep Supabase alive
 
-# Le plan gratuit met le projet en pause après 7 jours sans requête.
-# Ce workflow envoie une vraie requête REST 3 fois par semaine.
+# Le plan gratuit met le projet en pause après une période sans activité.
+# Ce workflow envoie une vraie requête REST tous les jours.
+# Nov. 2026 : 3 pings par semaine n'ont pas suffi (pause le 5/11 malgré un ping OK le 4/11).
+# En cas d'échec, une issue « Supabase en pause » est ouverte (GitHub t'envoie un e-mail) ;
+# elle se referme toute seule au premier ping réussi.
 
 on:
   schedule:
-    - cron: "0 6 * * 1,3,5"   # lundi, mercredi, vendredi à 6h UTC
+    - cron: "0 6 * * *"        # tous les jours à 6h UTC
   workflow_dispatch:           # bouton "Run workflow" pour tester à la main
+
+permissions:
+  issues: write                # ouvrir / fermer l'issue d'alerte
+
+env:
+  ALERT_TITLE: "⚠️ Supabase injoignable — l'app ne synchronise plus"
 
 jobs:
   ping:
@@ -67,3 +76,32 @@ jobs:
             404) echo "::error::Table once_events introuvable. Exécute la migration SQL."; exit 1 ;;
             *)   echo "::error::Réponse inattendue ($CODE)."; exit 1 ;;
           esac
+
+      - name: Alerte — ouvrir une issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          N=$(gh issue list --state open --limit 100 --json number,title --jq 'map(select(.title == env.ALERT_TITLE)) | .[0].number // empty')
+          if [ -n "$N" ]; then
+            gh issue comment "$N" --body "Toujours en échec le $(date -u +%d/%m) : $RUN_URL"
+          else
+            gh issue create --title "$ALERT_TITLE" --body "Le ping quotidien vers Supabase a échoué : $RUN_URL
+
+          **Que faire :** ouvre https://supabase.com/dashboard/project/yiuloyqlrvbptvgkuizl et clique **Restore project** (quelques minutes).
+          Les données ne sont pas perdues pendant une pause (attention : au-delà de 90 jours de pause, la restauration automatique n'est plus possible).
+
+          Cette issue se fermera toute seule au prochain ping réussi."
+          fi
+
+      - name: Retour à la normale — fermer l'issue
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for N in $(gh issue list --state open --limit 100 --json number,title --jq '.[] | select(.title == env.ALERT_TITLE) | .number'); do
+            gh issue close "$N" --comment "Ping réussi le $(date -u +%d/%m) : Supabase répond de nouveau ✓"
+          done
