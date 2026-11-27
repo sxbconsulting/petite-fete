@@ -13,6 +13,7 @@ on:
 
 permissions:
   issues: write                # ouvrir / fermer l'issue d'alerte
+  actions: write               # se réactiver soi-même (voir la dernière étape)
 
 env:
   ALERT_TITLE: "⚠️ Supabase injoignable — l'app ne synchronise plus"
@@ -45,37 +46,46 @@ jobs:
           echo "Hote visé          : $HOST"
           echo "Longueur de la clé : ${#KEY} caractères (attendu ~200)"
 
-          # 1) Le nom d'hôte existe-t-il ?
-          if ! getent hosts "$HOST" >/dev/null 2>&1; then
-            echo "::error::Nom d'hote introuvable : $HOST"
-            echo "Le projet n'existe pas, a été supprimé, ou l'URL est erronée."
-            echo "Vérifie le ref dans la barre d'adresse du dashboard :"
-            echo "  https://supabase.com/dashboard/project/<REF>"
-            exit 1
-          fi
-          echo "DNS OK"
+          # Trois tentatives (comme Petite Routine) : un incident réseau passager
+          # ne doit pas ouvrir une fausse alerte.
+          for ESSAI in 1 2 3; do
+            echo "── Tentative $ESSAI ──"
+            [ "$ESSAI" -gt 1 ] && sleep 30
 
-          # 2) Requête REST
-          CODE=$(curl -sS --max-time 30 -o /tmp/out.txt -w "%{http_code}" \
-            "$URL/rest/v1/once_events?select=id&limit=1" \
-            -H "apikey: $KEY" \
-            -H "Authorization: Bearer $KEY")
-          CURL_RC=$?
+            # 1) Le nom d'hôte existe-t-il ? (disparaît quand le projet est en pause)
+            if ! getent hosts "$HOST" >/dev/null 2>&1; then
+              echo "Nom d'hote introuvable : $HOST (projet en pause ?)"
+              CODE=DNS; continue
+            fi
 
-          if [ "$CURL_RC" -ne 0 ]; then
-            echo "::error::Echec réseau (curl code $CURL_RC)."
-            exit 1
-          fi
-
-          echo "HTTP $CODE"
-          head -c 400 /tmp/out.txt 2>/dev/null; echo
+            # 2) Requête principale : une vraie lecture en base
+            CODE=$(curl -sS --max-time 30 -o /tmp/out.txt -w "%{http_code}" \
+              "$URL/rest/v1/once_events?select=id&limit=1" \
+              -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+            echo "once_events : HTTP $CODE"
+            [ "$CODE" = "200" ] && break
+            head -c 300 /tmp/out.txt 2>/dev/null; echo
+          done
 
           case "$CODE" in
-            200) echo "Projet actif, ping enregistré."; exit 0 ;;
+            200) ;;
+            DNS) echo "::error::Nom d'hote introuvable après 3 essais : le projet est en pause."
+                 echo "Ouvre https://supabase.com/dashboard/project/<REF> et clique « Restore project »."; exit 1 ;;
             401|403) echo "::error::Clé anon refusée. Recopie-la depuis Settings > API Keys > onglet Legacy."; exit 1 ;;
             404) echo "::error::Table once_events introuvable. Exécute la migration SQL."; exit 1 ;;
-            *)   echo "::error::Réponse inattendue ($CODE)."; exit 1 ;;
+            *)   echo "::error::Réponse inattendue ($CODE) après 3 essais."; exit 1 ;;
           esac
+
+          # 3) Activité plus large, comme une vraie visite de l'app : photos + Storage.
+          #    Informatif : un échec ici n'ouvre pas d'alerte.
+          echo "once_photos : HTTP $(curl -s --max-time 30 -o /dev/null -w '%{http_code}' \
+            "$URL/rest/v1/once_photos?select=id&limit=1" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY")"
+          echo "Storage     : HTTP $(curl -s --max-time 30 -o /dev/null -w '%{http_code}' -X POST \
+            "$URL/storage/v1/object/list/fete-media" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+            -d '{"prefix":"","limit":1}')"
+          echo "Projet actif, ping enregistré."
 
       - name: Alerte — ouvrir une issue
         if: failure()
@@ -105,3 +115,11 @@ jobs:
           for N in $(gh issue list --state open --limit 100 --json number,title --jq '.[] | select(.title == env.ALERT_TITLE) | .number'); do
             gh issue close "$N" --comment "Ping réussi le $(date -u +%d/%m) : Supabase répond de nouveau ✓"
           done
+
+      # GitHub coupe les workflows planifiés après 60 jours sans commit.
+      # Réactiver ce workflow chaque jour remet ce compteur à zéro, sans faux commit.
+      - name: Rester actif côté GitHub (règle des 60 jours)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keep-alive.yml/enable" && echo "Workflow réactivé ✓"

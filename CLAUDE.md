@@ -114,7 +114,8 @@ Le plan gratuit met le projet en pause après une période sans activité. Le wo
 - Secrets requis : `SUPABASE_URL`, `SUPABASE_ANON_KEY` (Settings → Secrets and variables → Actions)
 - Le script nettoie les espaces/retours à la ligne des secrets et vérifie le DNS avant d'appeler
 - Un projet **déjà en pause** ne se réveille pas par un ping : il faut cliquer **Restore project** dans le dashboard
-- GitHub désactive les workflows planifiés après 60 jours sans commit
+- GitHub désactive les workflows planifiés après 60 jours sans commit → le workflow se réactive lui-même à chaque passage (`gh api … /enable`), plus besoin de commiter pour le garder en vie
+- Le ping fait 3 essais, lit `once_events` (bloquant), puis `once_photos` et le Storage (informatif)
 
 ---
 
